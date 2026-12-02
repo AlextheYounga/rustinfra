@@ -26,19 +26,19 @@ pub enum DeployPhase {
 impl DeployPhase {
     fn label(self) -> &'static str {
         match self {
-            Self::Connect => "Connecting",
-            Self::Plan => "Planning",
-            Self::Apply => "Applying",
-            Self::Disconnect => "Disconnecting",
+            Self::Connect => "Connect",
+            Self::Plan => "Plan",
+            Self::Apply => "Apply",
+            Self::Disconnect => "Disconnect",
         }
     }
 
     fn completed_label(self) -> &'static str {
         match self {
-            Self::Connect => "Connected",
+            Self::Connect => "Connect",
             Self::Plan => "Planned",
             Self::Apply => "Applied",
-            Self::Disconnect => "Disconnected",
+            Self::Disconnect => "Disconnect",
         }
     }
 }
@@ -73,6 +73,15 @@ pub struct HostOperationReport {
     pub host: String,
     pub status: HostOperationStatus,
     pub message: Option<String>,
+}
+
+/// One output line attributed to its operation and host.
+#[derive(Clone, Copy, Debug)]
+pub struct OperationOutput<'a> {
+    pub operation_id: &'a OperationId,
+    pub operation: &'a str,
+    pub host: &'a str,
+    pub line: &'a OutputLine,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -127,12 +136,13 @@ impl DeploySummary {
 
 /// Receives deploy progress at presentation-safe boundaries.
 pub trait DeployReporter: Send + Sync {
+    fn deploy_started(&self, _hosts: usize) {}
     fn phase_started(&self, _phase: DeployPhase, _total: usize) {}
     fn phase_progress(&self, _phase: DeployPhase, _completed: usize, _message: &str) {}
     fn phase_finished(&self, _phase: DeployPhase) {}
-    fn operation_started(&self, _host: &str, _operation: &str) {}
+    fn operation_started(&self, _operation_id: &OperationId, _host: &str, _operation: &str) {}
     fn proposed_changes(&self, preview: &DeployPreview);
-    fn operation_output(&self, host: &str, operation: &str, line: &OutputLine);
+    fn operation_output(&self, output: OperationOutput<'_>);
     fn operation_result(&self, result: &HostOperationReport);
     fn deploy_finished(&self, summary: &DeploySummary);
 }
@@ -142,7 +152,7 @@ pub struct NullReporter;
 
 impl DeployReporter for NullReporter {
     fn proposed_changes(&self, _preview: &DeployPreview) {}
-    fn operation_output(&self, _host: &str, _operation: &str, _line: &OutputLine) {}
+    fn operation_output(&self, _output: OperationOutput<'_>) {}
     fn operation_result(&self, _result: &HostOperationReport) {}
     fn deploy_finished(&self, _summary: &DeploySummary) {}
 }
@@ -189,12 +199,12 @@ impl DeployReporter for TextReporter {
         });
     }
 
-    fn operation_output(&self, host: &str, operation: &str, line: &OutputLine) {
-        let stream = match line.stream {
+    fn operation_output(&self, output: OperationOutput<'_>) {
+        let stream = match output.line.stream {
             OutputStream::Stdout => "out",
             OutputStream::Stderr => "err",
         };
-        self.write(|writer| writeln!(writer, "[{host}][{operation}][{stream}] {}", line.line));
+        self.write(|writer| writeln!(writer, "[{}][{}][{stream}] {}", output.host, output.operation, output.line.line));
     }
 
     fn operation_result(&self, result: &HostOperationReport) {
@@ -244,7 +254,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::{
-        DeployPreview, DeployReporter, HostOperationReport, HostOperationStatus, OperationPreview, TextReporter,
+        DeployPreview, DeployReporter, HostOperationReport, HostOperationStatus, OperationOutput, OperationPreview,
+        TextReporter,
     };
     use crate::connectors::{OutputLine, OutputStream};
 
@@ -283,11 +294,13 @@ mod tests {
         };
 
         reporter.proposed_changes(&preview);
-        reporter.operation_output(
-            "app-1",
-            "files.file",
-            &OutputLine { stream: OutputStream::Stdout, line: "updated".to_owned() },
-        );
+        let output_line = OutputLine { stream: OutputStream::Stdout, line: "updated".to_owned() };
+        reporter.operation_output(OperationOutput {
+            operation_id: &"one".into(),
+            host: "app-1",
+            operation: "files.file",
+            line: &output_line,
+        });
         reporter.operation_result(&result);
         reporter.deploy_finished(&super::DeploySummary::from_reports(&preview, &[result]));
 

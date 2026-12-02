@@ -62,6 +62,7 @@ impl DeployRuntime {
     ) -> Result<(), DeployRuntimeError> {
         let manager = self.connection_manager();
         let mut summary = None;
+        self.reporter.deploy_started(state.inventory().len());
         let result = async {
             state.set_stage(StateStage::Connect)?;
             let host_count = state.inventory().len();

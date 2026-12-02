@@ -70,7 +70,7 @@ pub use order::{CycleEdge, OperationGraph, OperationId, OperationMeta, Operation
 pub(crate) use prepared_runner::PreparedOperationRunner;
 pub use report::{
     ComposeReporter, DeployPhase, DeployPreview, DeployReporter, DeploySummary, HostOperationReport,
-    HostOperationStatus, NullReporter, OperationPreview, OperationSummary, TextReporter,
+    HostOperationStatus, NullReporter, OperationOutput, OperationPreview, OperationSummary, TextReporter,
 };
 pub use retry::{
     OperationExecution, OperationExecutionOptions, OperationExecutionResult, OperationExecutor, RetryContext,

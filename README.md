@@ -92,28 +92,31 @@ and produces no commands when the requested state is already satisfied.
 
 Before applying operations, rustinfra reads each host's current state and displays the proposed
 changes. Interactive terminals get a Docker Compose-inspired display with animated connect, plan,
-apply, and disconnect phases. Command output remains visible with host and operation prefixes, and
-each host operation reports `Success`, `No changes`, or `Failed`. Redirected output and CI logs use a
-stable plain-text format. Deploys that need another presentation can provide a `DeployReporter`;
-`NullReporter` disables output.
+apply, and disconnect phases. The interactive display rolls host results into one row per operation,
+while command output and failures expand underneath the operation that produced them. Redirected
+output and CI logs use a stable, detailed plain-text format. Deploys that need another presentation
+can provide a `DeployReporter`; `NullReporter` disables output.
 
 Interactive output keeps text left-aligned and places phase spinners and result symbols in a shared
 right-side column:
 
 ```text
-Connected 1/1                                                  ✓
-Planned 1/1                                                    ✓
- server.shell             change: @local                       ✔
-Applying 0/1 server.shell on @local                            ⠹
- @local       server.shell             | hello from rustinfra
- @local       server.shell             Success                 ✔
-Applied 1/1                                                    ✓
-Disconnected 1/1                                               ✓
-Deployment complete
+Deploy 1 host
+
+Connect 1/1 host                                                 ✓
+Plan    1 operation · 1 change · 0 unchanged                     ✓
+  server.shell         1 change · 0 unchanged
+
+Apply
+  server.shell         0/1 host · @local running                 ⠹
+    @local       | hello from rustinfra
+  server.shell         1 changed                                 ✔
+Apply       1 changed                                            ✔
+Disconnect 1/1 host                                              ✓
 ```
 
-- `✓` marks a finished phase; host results use `✔` for success, `─` for no change, `✘` for failure,
-  and `!` for an ignored failure.
+- `✓` marks a finished phase; operation results use `✔` for changes, `─` when nothing changed,
+  `✘` for failure, and `!` for an ignored failure.
 - Default reporting goes to **stderr**. Redirect with `2>deploy.log` or capture both streams with
   `>deploy.log 2>&1`.
 - Redirected output and `TERM=dumb` use plain text.

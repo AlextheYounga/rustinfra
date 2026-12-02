@@ -4,21 +4,20 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use console::{Term, measure_text_width};
+use indexmap::IndexMap;
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 
 use super::{
-    DeployPhase, DeployPreview, DeployReporter, DeploySummary, FAILED_HEADER, HOSTS_HEADER, HostOperationReport,
-    HostOperationStatus, NO_CHANGE_HEADER, OPERATION_HEADER, SKIPPED_HEADER, TextReporter,
+    DeployPhase, DeployPreview, DeployReporter, DeploySummary, HostOperationReport, HostOperationStatus, OperationId,
+    OperationOutput, TextReporter,
 };
-use crate::connectors::OutputLine;
+use crate::connectors::OutputStream;
 
-struct ComposeState {
-    phase: Option<DeployPhase>,
-    progress: Option<ProgressBar>,
-    completed: usize,
-}
+mod state;
 
-/// Docker Compose-inspired animated output for interactive terminals.
+use state::{ComposeState, OperationProgress, OutcomeCounts};
+
+/// Operation-oriented animated output for interactive terminals.
 pub struct ComposeReporter {
     progress: MultiProgress,
     state: Mutex<ComposeState>,
@@ -41,7 +40,7 @@ impl ComposeReporter {
         } else {
             Self {
                 progress: MultiProgress::with_draw_target(ProgressDrawTarget::hidden()),
-                state: Mutex::new(ComposeState { phase: None, progress: None, completed: 0 }),
+                state: Mutex::new(ComposeState { phase: None, phase_progress: None, operations: IndexMap::new() }),
                 fallback: Some(TextReporter::new(io::stderr())),
                 writer: Mutex::new(Box::new(io::sink())),
                 indicator_column: 80,
@@ -66,21 +65,11 @@ impl ComposeReporter {
     ) -> Self {
         Self {
             progress: MultiProgress::with_draw_target(draw_target),
-            state: Mutex::new(ComposeState { phase: None, progress: None, completed: 0 }),
+            state: Mutex::new(ComposeState { phase: None, phase_progress: None, operations: IndexMap::new() }),
             fallback: None,
             writer: Mutex::new(Box::new(writer)),
             indicator_column,
         }
-    }
-
-    fn with_progress(&self, action: impl FnOnce(&ProgressBar, &mut ComposeState)) {
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
-        let Some(progress) = state.progress.clone() else {
-            return;
-        };
-        action(&progress, &mut state);
     }
 
     fn print_line(&self, line: &str) {
@@ -94,54 +83,125 @@ impl ComposeReporter {
     }
 
     fn print_status(&self, text: &str, symbol: &str) {
-        let reserved = measure_text_width(symbol).saturating_add(1);
-        let text_column = self.indicator_column.saturating_sub(reserved);
+        let text_column = self.indicator_column.saturating_sub(measure_text_width(symbol).saturating_add(1));
         let padding = text_column.saturating_sub(measure_text_width(text));
         self.print_line(&format!("{text}{} {symbol}", " ".repeat(padding)));
     }
+
+    fn finish_progress(&self, progress: &ProgressBar) {
+        progress.finish_and_clear();
+        self.progress.remove(progress);
+    }
+
+    fn finish_operation(&self, operation_id: &OperationId) {
+        let finished = {
+            let Ok(mut state) = self.state.lock() else {
+                return;
+            };
+            let Some(operation) = state.operations.get_mut(operation_id) else {
+                return;
+            };
+            if operation.rendered || operation.completed < operation.total {
+                return;
+            }
+            operation.rendered = true;
+            (operation.progress.take(), operation.name.clone(), operation.outcome)
+        };
+        if let Some(progress) = finished.0 {
+            self.finish_progress(&progress);
+        }
+        self.print_status(&format!("  {:<20} {}", finished.1, finished.2.summary()), finished.2.symbol());
+    }
 }
 
-fn new_progress(total: usize) -> ProgressBar {
-    let progress = ProgressBar::new(total as u64);
-    let style = ProgressStyle::with_template("{prefix:.bold} {pos}/{len} {wide_msg} {spinner:.cyan}")
+fn phase_progress(total: usize) -> ProgressBar {
+    ProgressBar::new(total as u64).with_style(spinner_style("{prefix:.bold} {pos}/{len} {wide_msg} {spinner:.cyan}"))
+}
+
+fn operation_progress() -> ProgressBar {
+    ProgressBar::new_spinner().with_style(spinner_style("{prefix:.bold} {wide_msg} {spinner:.cyan}"))
+}
+
+fn spinner_style(template: &str) -> ProgressStyle {
+    ProgressStyle::with_template(template)
         .unwrap_or_else(|_| ProgressStyle::default_spinner())
-        .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]);
-    progress.set_style(style);
-    progress
+        .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"])
 }
 
 impl DeployReporter for ComposeReporter {
+    fn deploy_started(&self, hosts: usize) {
+        if self.fallback.is_none() {
+            self.print_line(&format!("Deploy {hosts} {}", plural(hosts, "host", "hosts")));
+            self.print_line("");
+        }
+    }
+
     fn phase_started(&self, phase: DeployPhase, total: usize) {
         if self.fallback.is_some() {
             return;
         }
-        let progress = self.progress.add(new_progress(total));
+        if phase == DeployPhase::Apply {
+            self.print_line("Apply");
+            let Ok(mut state) = self.state.lock() else {
+                return;
+            };
+            state.phase = Some(phase);
+            return;
+        }
+        let progress = phase_progress(total);
         progress.set_prefix(phase.label());
         progress.enable_steady_tick(Duration::from_millis(80));
+        let progress = self.progress.add(progress);
         let Ok(mut state) = self.state.lock() else {
             progress.finish_and_clear();
             return;
         };
         state.phase = Some(phase);
-        state.progress = Some(progress);
-        state.completed = 0;
+        state.phase_progress = Some(progress);
     }
 
     fn phase_progress(&self, phase: DeployPhase, completed: usize, message: &str) {
         if self.fallback.is_some() {
             return;
         }
-        self.with_progress(|progress, state| {
-            if state.phase == Some(phase) {
+        let Ok(state) = self.state.lock() else {
+            return;
+        };
+        if state.phase == Some(phase) {
+            if let Some(progress) = &state.phase_progress {
                 progress.set_position(completed as u64);
                 progress.set_message(message.to_owned());
-                state.completed = completed;
             }
-        });
+        }
     }
 
     fn phase_finished(&self, phase: DeployPhase) {
         if self.fallback.is_some() {
+            return;
+        }
+        if phase == DeployPhase::Apply {
+            let (unfinished, total) = {
+                let Ok(mut state) = self.state.lock() else {
+                    return;
+                };
+                state.phase = None;
+                let mut unfinished = Vec::new();
+                let mut total = OutcomeCounts::default();
+                for (id, operation) in &mut state.operations {
+                    operation.outcome.skipped += operation.total.saturating_sub(operation.completed);
+                    total.add(operation.outcome);
+                    if !operation.rendered {
+                        operation.completed = operation.total;
+                        unfinished.push(id.clone());
+                    }
+                }
+                (unfinished, total)
+            };
+            for operation in unfinished {
+                self.finish_operation(&operation);
+            }
+            self.print_status(&format!("Apply       {}", total.summary()), total.symbol());
+            self.print_line("");
             return;
         }
         let progress = {
@@ -152,26 +212,19 @@ impl DeployReporter for ComposeReporter {
                 return;
             }
             state.phase = None;
-            state.progress.take()
+            state.phase_progress.take()
         };
-        if let Some(progress) = progress {
-            let total = progress.length().unwrap_or(progress.position());
-            progress.set_position(total);
-            progress.finish_and_clear();
-            self.progress.remove(&progress);
-            self.print_status(&format!("{} {total}/{total}", phase.completed_label()), "✓");
-        }
-    }
-
-    fn operation_started(&self, host: &str, operation: &str) {
-        if self.fallback.is_some() {
+        let Some(progress) = progress else {
             return;
+        };
+        let total = progress.length().unwrap_or(progress.position());
+        self.finish_progress(&progress);
+        if phase != DeployPhase::Plan {
+            self.print_status(
+                &format!("{} {total}/{total} {}", phase.completed_label(), plural_u64(total, "host", "hosts")),
+                "✓",
+            );
         }
-        self.with_progress(|progress, state| {
-            if state.phase == Some(DeployPhase::Apply) {
-                progress.set_message(format!("{operation} on {host}"));
-            }
-        });
     }
 
     fn proposed_changes(&self, preview: &DeployPreview) {
@@ -179,24 +232,84 @@ impl DeployReporter for ComposeReporter {
             fallback.proposed_changes(preview);
             return;
         }
+        let changes = preview.operations.iter().map(|operation| operation.change_hosts.len()).sum::<usize>();
+        let unchanged = preview.operations.iter().map(|operation| operation.no_change_hosts.len()).sum::<usize>();
+        let operation_count = preview.operations.len();
+        self.print_status(
+            &format!(
+                "Plan    {operation_count} {} · {changes} {} · {unchanged} unchanged",
+                plural(operation_count, "operation", "operations"),
+                plural(changes, "change", "changes")
+            ),
+            "✓",
+        );
+        let mut operations = IndexMap::new();
         for operation in &preview.operations {
-            let mut changes = Vec::new();
-            if !operation.change_hosts.is_empty() {
-                changes.push(format!("change: {}", operation.change_hosts.join(", ")));
-            }
-            if !operation.no_change_hosts.is_empty() {
-                changes.push(format!("no change: {}", operation.no_change_hosts.join(", ")));
-            }
-            self.print_status(&format!(" {:<24} {}", operation.name, changes.join(" · ")), "✔");
+            let changed = operation.change_hosts.len();
+            let unchanged = operation.no_change_hosts.len();
+            self.print_line(&format!(
+                "  {:<20} {changed} {} · {unchanged} unchanged",
+                operation.name,
+                plural(changed, "change", "changes")
+            ));
+            operations.insert(
+                operation.id.clone(),
+                OperationProgress {
+                    name: operation.name.clone(),
+                    total: changed + unchanged,
+                    completed: 0,
+                    active_hosts: Default::default(),
+                    outcome: OutcomeCounts::default(),
+                    progress: None,
+                    rendered: false,
+                },
+            );
+        }
+        if let Ok(mut state) = self.state.lock() {
+            state.operations = operations;
+        }
+        self.print_line("");
+    }
+
+    fn operation_started(&self, operation_id: &OperationId, host: &str, _operation: &str) {
+        if self.fallback.is_some() {
+            return;
+        }
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let Some(operation) = state.operations.get_mut(operation_id) else {
+            return;
+        };
+        operation.active_hosts.insert(host.to_owned());
+        let message = format!(
+            "{}/{} {} · {host} running",
+            operation.completed,
+            operation.total,
+            plural(operation.total, "host", "hosts")
+        );
+        if operation.progress.is_none() {
+            let progress = operation_progress();
+            progress.set_prefix(format!("  {:<20}", operation.name));
+            progress.set_message(message.clone());
+            progress.enable_steady_tick(Duration::from_millis(80));
+            operation.progress = Some(self.progress.add(progress));
+        }
+        if let Some(progress) = &operation.progress {
+            progress.set_message(message);
         }
     }
 
-    fn operation_output(&self, host: &str, operation: &str, line: &OutputLine) {
+    fn operation_output(&self, output: OperationOutput<'_>) {
         if let Some(fallback) = &self.fallback {
-            fallback.operation_output(host, operation, line);
+            fallback.operation_output(output);
             return;
         }
-        self.print_line(&format!(" {host:<12} {operation:<24} | {}", line.line));
+        let marker = match output.line.stream {
+            OutputStream::Stdout => "|",
+            OutputStream::Stderr => "!",
+        };
+        self.print_line(&format!("    {:<12} {marker} {}", output.host, output.line.line));
     }
 
     fn operation_result(&self, result: &HostOperationReport) {
@@ -204,159 +317,68 @@ impl DeployReporter for ComposeReporter {
             fallback.operation_result(result);
             return;
         }
-        let (symbol, status) = match result.status {
-            HostOperationStatus::Success => ("✔", "Success"),
-            HostOperationStatus::NoChange => ("─", "No changes"),
-            HostOperationStatus::Failed => ("✘", "Failed"),
-            HostOperationStatus::IgnoredFailure => ("!", "Failed (ignored)"),
-        };
-        let mut line = format!(" {:<12} {:<24} {status}", result.host, result.operation);
-        if let Some(message) = &result.message {
-            line.push_str(&format!(": {message}"));
+        let mut failure = None;
+        {
+            let Ok(mut state) = self.state.lock() else {
+                return;
+            };
+            let Some(operation) = state.operations.get_mut(&result.operation_id) else {
+                return;
+            };
+            operation.active_hosts.shift_remove(&result.host);
+            operation.completed += 1;
+            match result.status {
+                HostOperationStatus::Success => operation.outcome.changed += 1,
+                HostOperationStatus::NoChange => operation.outcome.unchanged += 1,
+                HostOperationStatus::Failed => operation.outcome.failed += 1,
+                HostOperationStatus::IgnoredFailure => operation.outcome.ignored += 1,
+            }
+            if matches!(result.status, HostOperationStatus::Failed | HostOperationStatus::IgnoredFailure) {
+                let symbol = if result.status == HostOperationStatus::Failed { "✘" } else { "!" };
+                failure = result.message.as_ref().map(|message| (message.clone(), symbol));
+            }
+            if let Some(progress) = &operation.progress {
+                let message = operation.active_hosts.last().map_or_else(
+                    || {
+                        format!(
+                            "{}/{} {}",
+                            operation.completed,
+                            operation.total,
+                            plural(operation.total, "host", "hosts")
+                        )
+                    },
+                    |host| {
+                        format!(
+                            "{}/{} {} · {host} running",
+                            operation.completed,
+                            operation.total,
+                            plural(operation.total, "host", "hosts")
+                        )
+                    },
+                );
+                progress.set_message(message);
+            }
         }
-        self.with_progress(|progress, state| {
-            state.completed += 1;
-            progress.set_position(state.completed as u64);
-        });
-        self.print_status(&line, symbol);
+        if let Some((message, symbol)) = failure {
+            self.print_status(&format!("    {:<12} {message}", result.host), symbol);
+        }
+        self.finish_operation(&result.operation_id);
     }
 
     fn deploy_finished(&self, summary: &DeploySummary) {
         if let Some(fallback) = &self.fallback {
             fallback.deploy_finished(summary);
-            return;
         }
-        let totals = summary.operations.iter().fold([0_usize; 5], |mut totals, operation| {
-            totals[0] += operation.success;
-            totals[1] += operation.no_change;
-            totals[2] += operation.failed;
-            totals[3] += operation.ignored_failure;
-            totals[4] += operation.skipped;
-            totals
-        });
-        let outcome = if totals[2] > 0 { "Deployment failed" } else { "Deployment complete" };
-        self.print_line(outcome);
-        self.print_line("");
-        self.print_line(&format!(
-            "{:<32} {:>5} {:>7} {:>9} {:>7} {:>7}",
-            OPERATION_HEADER, HOSTS_HEADER, "CHANGED", NO_CHANGE_HEADER, FAILED_HEADER, SKIPPED_HEADER
-        ));
-        for operation in &summary.operations {
-            self.print_line(&format!(
-                "{:<32} {:>5} {:>7} {:>9} {:>7} {:>7}",
-                operation.operation,
-                operation.hosts,
-                operation.success,
-                operation.no_change,
-                operation.failed + operation.ignored_failure,
-                operation.skipped
-            ));
-        }
-        self.print_line("");
-        self.print_line(&format!(
-            "{} changed · {} unchanged · {} failed · {} skipped",
-            totals[0],
-            totals[1],
-            totals[2] + totals[3],
-            totals[4]
-        ));
     }
+}
+
+fn plural<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
+    if count == 1 { singular } else { plural }
+}
+
+fn plural_u64<'a>(count: u64, singular: &'a str, plural: &'a str) -> &'a str {
+    if count == 1 { singular } else { plural }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::{self, Write};
-    use std::sync::{Arc, Mutex};
-
-    use console::measure_text_width;
-    use indicatif::{InMemoryTerm, ProgressDrawTarget};
-
-    use super::ComposeReporter;
-    use crate::connectors::{OutputLine, OutputStream};
-    use crate::operations::{
-        DeployPhase, DeployPreview, DeployReporter, DeploySummary, HostOperationReport, HostOperationStatus,
-        OperationPreview,
-    };
-
-    #[derive(Clone, Default)]
-    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
-
-    impl SharedWriter {
-        fn text(&self) -> String {
-            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-        }
-    }
-
-    impl Write for SharedWriter {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().map_err(|_| io::Error::other("output lock poisoned"))?.extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn animated_reporter_keeps_logs_and_results_around_live_progress() {
-        let terminal = InMemoryTerm::new(30, 140);
-        let writer = SharedWriter::default();
-        let reporter =
-            ComposeReporter::animated_with_writer(ProgressDrawTarget::term_like(Box::new(terminal)), writer.clone());
-        let preview = DeployPreview {
-            operations: vec![OperationPreview {
-                id: "files".into(),
-                name: "files.file".to_owned(),
-                change_hosts: vec!["web-01".to_owned()],
-                no_change_hosts: vec!["web-02".to_owned()],
-            }],
-        };
-        let result = HostOperationReport {
-            operation_id: "files".into(),
-            operation: "files.file".to_owned(),
-            host: "web-01".to_owned(),
-            status: HostOperationStatus::Success,
-            message: None,
-        };
-        let failure = HostOperationReport {
-            operation_id: "files".into(),
-            operation: "files.file".to_owned(),
-            host: "web-02".to_owned(),
-            status: HostOperationStatus::Failed,
-            message: Some("permission denied".to_owned()),
-        };
-
-        reporter.phase_started(DeployPhase::Plan, 2);
-        reporter.phase_progress(DeployPhase::Plan, 2, "files.file on web-02");
-        reporter.phase_finished(DeployPhase::Plan);
-        reporter.proposed_changes(&preview);
-        reporter.phase_started(DeployPhase::Apply, 2);
-        reporter.operation_started("web-01", "files.file");
-        reporter.operation_output(
-            "web-01",
-            "files.file",
-            &OutputLine { stream: OutputStream::Stdout, line: "created".to_owned() },
-        );
-        reporter.operation_result(&result);
-        reporter.operation_started("web-02", "files.file");
-        reporter.operation_result(&failure);
-        reporter.phase_finished(DeployPhase::Apply);
-        reporter.deploy_finished(&DeploySummary::from_reports(&preview, &[result, failure]));
-
-        let output = writer.text();
-        let planned = output.lines().find(|line| line.starts_with("Planned 2/2")).unwrap();
-        let success = output.lines().find(|line| line.contains("files.file               Success")).unwrap();
-        let failure = output.lines().find(|line| line.contains("Failed: permission denied")).unwrap();
-        assert!(planned.ends_with('✓'));
-        assert!(success.ends_with('✔'));
-        assert!(failure.ends_with('✘'));
-        assert_eq!(measure_text_width(planned), 80);
-        assert_eq!(measure_text_width(success), 80);
-        assert_eq!(measure_text_width(failure), 80);
-        assert!(output.contains("change: web-01 · no change: web-02"));
-        assert!(output.contains("web-01       files.file               | created"));
-        assert!(output.contains("Deployment failed"));
-        assert!(output.contains("1 changed · 0 unchanged · 1 failed · 0 skipped"));
-    }
-}
+mod tests;

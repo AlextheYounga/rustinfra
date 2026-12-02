@@ -9,7 +9,7 @@ use crate::connectors::{Connector, OutputHandler};
 use super::scheduler::OperationFuture;
 use super::{
     DeployReporter, HostOperationReport, HostOperationStatus, OperationExecution, OperationExecutor, OperationId,
-    OperationRunner, OperationTaskError,
+    OperationOutput, OperationRunner, OperationTaskError,
 };
 
 pub(crate) struct PreparedOperationRunner {
@@ -58,12 +58,18 @@ impl OperationRunner for PreparedOperationRunner {
                 OperationTaskError { message: format!("host {host} has no prepared operation {}", operation.as_str()) }
             })?;
             let operation_name = self.names.get(operation).cloned().unwrap_or_else(|| operation.as_str().to_owned());
-            self.reporter.operation_started(host, &operation_name);
+            self.reporter.operation_started(operation, host, &operation_name);
             let output_reporter = Arc::clone(&self.reporter);
             let output_host = host.to_owned();
             let output_operation = operation_name.clone();
+            let output_operation_id = operation.clone();
             let output_handler = OutputHandler::new(move |line| {
-                output_reporter.operation_output(&output_host, &output_operation, line);
+                output_reporter.operation_output(OperationOutput {
+                    operation_id: &output_operation_id,
+                    host: &output_host,
+                    operation: &output_operation,
+                    line,
+                });
             });
             let result = OperationExecutor
                 .execute_with_output_handler(connector.as_ref(), execution, Some(output_handler))
