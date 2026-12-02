@@ -151,10 +151,6 @@ impl Fact for DockerAuths {
         let Ok(value) = serde_json::from_str::<Value>(&output.join("")) else {
             return Ok(Vec::new());
         };
-        Ok(value
-            .get("auths")
-            .and_then(Value::as_object)
-            .map(|auths| auths.keys().cloned().collect())
-            .unwrap_or_default())
+        Ok(value.get("auths").and_then(Value::as_object).map_or_else(Vec::new, |auths| auths.keys().cloned().collect()))
     }
 }

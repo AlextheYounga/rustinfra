@@ -303,8 +303,7 @@ fn duration_from_seconds(key: &'static str, seconds: f64) -> Result<Duration, Ss
 fn unsupported_values<'a>(params: Option<&'a ssh2_config::HostParams>, key: &str) -> Vec<&'a str> {
     params
         .and_then(|params| params.unsupported_fields.get(key))
-        .map(|values| values.iter().map(String::as_str).collect())
-        .unwrap_or_default()
+        .map_or_else(Vec::new, |values| values.iter().map(String::as_str).collect())
 }
 
 fn unsupported_value<'a>(params: Option<&'a ssh2_config::HostParams>, key: &str) -> Option<&'a str> {

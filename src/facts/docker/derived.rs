@@ -112,8 +112,7 @@ derived_fact!(DockerImageLayers, "docker.DockerImageLayers", Vec<String>, images
         .and_then(Value::as_object)
         .and_then(|value| value.get("Layers"))
         .and_then(Value::as_array)
-        .map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_default();
+        .map_or_else(Vec::new, |values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect());
     Ok((id(&image, "Id")?, layers))
 });
 

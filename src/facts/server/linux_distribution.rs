@@ -61,7 +61,7 @@ impl Fact for LinuxDistribution {
             .filter(|(filename, _)| filename.as_str() != "/etc/os-release")
             .flat_map(|(_, lines)| lines)
             .find(|line| !line.trim().is_empty());
-        let id = metadata.get("ID").map(String::as_str).unwrap_or_default();
+        let id = metadata.get("ID").map_or("", String::as_str);
         let name = match id {
             "alpine" => Some("Alpine"),
             "centos" => Some("CentOS"),

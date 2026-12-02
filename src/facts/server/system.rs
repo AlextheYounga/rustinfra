@@ -37,9 +37,9 @@ impl Fact for Uptime {
         0
     }
     fn process(&self, output: &[String], input: &KernelInput) -> Result<u64, Box<dyn Error + Send + Sync>> {
-        let first = output.first().map(String::as_str).unwrap_or_default().parse::<u64>()?;
+        let first = output.first().map_or("", String::as_str).parse::<u64>()?;
         if matches!(input.kernel.as_str(), "Darwin" | "FreeBSD") {
-            Ok(first.saturating_sub(output.get(1).map(String::as_str).unwrap_or_default().parse::<u64>()?))
+            Ok(first.saturating_sub(output.get(1).map_or("", String::as_str).parse::<u64>()?))
         } else {
             Ok(first)
         }

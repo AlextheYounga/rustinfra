@@ -118,8 +118,7 @@ fn create_commands(input: &CreateInput, exists: bool) -> Result<Vec<Command>, Bo
     let extra = input
         .template
         .as_ref()
-        .map(|value| vec![CommandBit::from("--ostemplate"), CommandBit::quoted(value.as_str())])
-        .unwrap_or_default();
+        .map_or_else(Vec::new, |value| vec![CommandBit::from("--ostemplate"), CommandBit::quoted(value.as_str())]);
     Ok(commands("create", &input.ctid, extra))
 }
 
