@@ -3,20 +3,24 @@ use std::io::{self, IsTerminal, Write};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use console::{Term, measure_text_width, style};
+use console::{Term, measure_text_width};
 use indexmap::IndexMap;
-use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget};
 
 use super::{
     DeployPhase, DeployPreview, DeployReporter, DeploySummary, HostOperationReport, HostOperationStatus, OperationId,
     OperationOutput, TextReporter,
 };
-use crate::connectors::OutputStream;
+use crate::connectors::{OutputLine, OutputStream};
 
+mod groups;
 mod layout;
+mod logs;
+mod progress;
 mod state;
 
 use layout::{operation_prefix, operation_row, plan_outcome, plural, plural_u64};
+use progress::{operation_progress, phase_progress, plan_progress};
 use state::{ComposeState, OperationProgress, OutcomeCounts};
 
 /// Operation-oriented animated output for interactive terminals.
@@ -85,57 +89,19 @@ impl ComposeReporter {
     }
 
     fn print_status(&self, text: &str, symbol: &str) {
+        self.print_line(&self.status_line(text, symbol));
+    }
+
+    fn status_line(&self, text: &str, symbol: &str) -> String {
         let text_column = self.indicator_column.saturating_sub(measure_text_width(symbol).saturating_add(1));
         let padding = text_column.saturating_sub(measure_text_width(text));
-        self.print_line(&format!("{text}{} {symbol}", " ".repeat(padding)));
+        format!("{text}{} {symbol}", " ".repeat(padding))
     }
 
     fn finish_progress(&self, progress: &ProgressBar) {
         progress.finish_and_clear();
         self.progress.remove(progress);
     }
-
-    fn finish_operation(&self, operation_id: &OperationId) {
-        let finished = {
-            let Ok(mut state) = self.state.lock() else {
-                return;
-            };
-            let Some(operation) = state.operations.get_mut(operation_id) else {
-                return;
-            };
-            if operation.rendered || operation.completed < operation.total {
-                return;
-            }
-            operation.rendered = true;
-            (operation.progress.take(), operation.name.clone(), operation.outcome, operation.total)
-        };
-        if let Some(progress) = finished.0 {
-            self.finish_progress(&progress);
-        }
-        let outcome = finished.2.operation_summary(finished.3);
-        self.print_status(&operation_row(self.indicator_column, &finished.1, &outcome), finished.2.symbol());
-    }
-}
-
-fn phase_progress(total: usize) -> ProgressBar {
-    ProgressBar::with_draw_target(Some(total as u64), ProgressDrawTarget::hidden())
-        .with_style(spinner_style("{prefix:.bold} {pos}/{len} {wide_msg} {spinner:.cyan}"))
-}
-
-fn plan_progress() -> ProgressBar {
-    ProgressBar::with_draw_target(None, ProgressDrawTarget::hidden())
-        .with_style(spinner_style("{prefix:.bold} {wide_msg} {spinner:.cyan}"))
-}
-
-fn operation_progress() -> ProgressBar {
-    ProgressBar::with_draw_target(None, ProgressDrawTarget::hidden())
-        .with_style(spinner_style("{prefix:.bold} {wide_msg:>} {spinner:.cyan}"))
-}
-
-fn spinner_style(template: &str) -> ProgressStyle {
-    ProgressStyle::with_template(template)
-        .unwrap_or_else(|_| ProgressStyle::default_spinner())
-        .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"])
 }
 
 impl DeployReporter for ComposeReporter {
@@ -216,6 +182,7 @@ impl DeployReporter for ComposeReporter {
             for operation in unfinished {
                 self.finish_operation(&operation);
             }
+            self.render_operation_groups();
             self.print_status(&format!("Apply       {}", total.summary()), total.symbol());
             self.print_line("");
             return;
@@ -285,6 +252,8 @@ impl DeployReporter for ComposeReporter {
                     active_hosts: Default::default(),
                     outcome: OutcomeCounts::default(),
                     progress: None,
+                    log_progress: None,
+                    logs: Default::default(),
                     rendered: false,
                 },
             );
@@ -329,11 +298,7 @@ impl DeployReporter for ComposeReporter {
             fallback.operation_output(output);
             return;
         }
-        let marker = match output.line.stream {
-            OutputStream::Stdout => "│",
-            OutputStream::Stderr => "!",
-        };
-        self.print_line(&style(format!("    {:<15} {marker} {}", output.host, output.line.line)).dim().to_string());
+        self.push_operation_log(output);
     }
 
     fn operation_result(&self, result: &HostOperationReport) {
@@ -358,8 +323,7 @@ impl DeployReporter for ComposeReporter {
                 HostOperationStatus::IgnoredFailure => operation.outcome.ignored += 1,
             }
             if matches!(result.status, HostOperationStatus::Failed | HostOperationStatus::IgnoredFailure) {
-                let symbol = if result.status == HostOperationStatus::Failed { "✘" } else { "!" };
-                failure = result.message.as_ref().map(|message| (message.clone(), symbol));
+                failure = result.message.clone();
             }
             if let Some(progress) = &operation.progress {
                 let message = operation.active_hosts.last().map_or_else(
@@ -383,8 +347,14 @@ impl DeployReporter for ComposeReporter {
                 progress.set_message(message);
             }
         }
-        if let Some((message, symbol)) = failure {
-            self.print_status(&format!("    {:<12} {message}", result.host), symbol);
+        if let Some(message) = failure {
+            let line = OutputLine { stream: OutputStream::Stderr, line: message };
+            self.push_operation_log(OperationOutput {
+                operation_id: &result.operation_id,
+                host: &result.host,
+                operation: &result.operation,
+                line: &line,
+            });
         }
         self.finish_operation(&result.operation_id);
     }

@@ -3,6 +3,8 @@ use indicatif::ProgressBar;
 
 use crate::operations::{DeployPhase, OperationId};
 
+use super::logs::OperationLogs;
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct OutcomeCounts {
     pub(super) ran: usize,
@@ -79,6 +81,8 @@ pub(super) struct OperationProgress {
     pub(super) active_hosts: IndexSet<String>,
     pub(super) outcome: OutcomeCounts,
     pub(super) progress: Option<ProgressBar>,
+    pub(super) log_progress: Option<ProgressBar>,
+    pub(super) logs: OperationLogs,
     pub(super) rendered: bool,
 }
 

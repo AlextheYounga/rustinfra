@@ -86,15 +86,77 @@ fn animated_reporter_rolls_host_results_into_operation_rows() {
     let operation = output.lines().find(|line| line.contains("files.file") && line.ends_with('✘')).unwrap();
     let apply = output.lines().find(|line| line.starts_with("Apply ")).unwrap();
     assert_eq!(measure_text_width(plan), 80);
-    assert_eq!(measure_text_width(failed_host), 80);
     assert_eq!(measure_text_width(operation), 80);
     assert_eq!(measure_text_width(apply), 80);
     assert!(output.contains("Deploy 2 hosts"));
     assert!(output.contains("files.file"));
     assert!(output.contains("1 to run · 1 unchanged"));
     assert!(output.contains("web-01          │ created"));
+    assert!(failed_host.contains("web-02          ! permission denied"));
     assert!(!output.contains("OPERATION"));
     assert!(!output.contains("web-01       files.file"));
+}
+
+#[test]
+fn concurrent_operations_keep_live_output_under_the_owning_operation() {
+    let terminal = InMemoryTerm::new(30, 100);
+    let reporter = ComposeReporter::animated_with_writer(
+        ProgressDrawTarget::term_like(Box::new(terminal.clone())),
+        SharedWriter::default(),
+    );
+    let first_id = OperationId::new("packages");
+    let second_id = OperationId::new("service");
+    let preview = DeployPreview {
+        operations: vec![
+            OperationPreview {
+                id: first_id.clone(),
+                name: "Install packages".to_owned(),
+                change_hosts: vec!["web-01".to_owned()],
+                no_change_hosts: Vec::new(),
+            },
+            OperationPreview {
+                id: second_id.clone(),
+                name: "Restart service".to_owned(),
+                change_hosts: vec!["web-02".to_owned()],
+                no_change_hosts: Vec::new(),
+            },
+        ],
+    };
+
+    reporter.proposed_changes(&preview);
+    reporter.phase_started(DeployPhase::Apply, 2);
+    reporter.operation_started(&first_id, "web-01", "Install packages");
+    let first_line = OutputLine { stream: OutputStream::Stdout, line: "package output".to_owned() };
+    reporter.operation_output(OperationOutput {
+        operation_id: &first_id,
+        host: "web-01",
+        operation: "Install packages",
+        line: &first_line,
+    });
+    reporter.operation_started(&second_id, "web-02", "Restart service");
+    let second_line = OutputLine { stream: OutputStream::Stdout, line: "service output".to_owned() };
+    reporter.operation_output(OperationOutput {
+        operation_id: &second_id,
+        host: "web-02",
+        operation: "Restart service",
+        line: &second_line,
+    });
+    {
+        let state = reporter.state.lock().unwrap();
+        for operation in state.operations.values() {
+            operation.progress.as_ref().unwrap().tick();
+            operation.log_progress.as_ref().unwrap().tick();
+        }
+    }
+
+    let screen = terminal.contents();
+    let first_operation = screen.find("Install packages").unwrap();
+    let first_output = screen.find("package output").unwrap();
+    let second_operation = screen.find("Restart service").unwrap();
+    let second_output = screen.find("service output").unwrap();
+    assert!(first_operation < first_output);
+    assert!(first_output < second_operation);
+    assert!(second_operation < second_output);
 }
 
 #[test]
