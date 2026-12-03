@@ -118,7 +118,8 @@ Disconnect 1/1 host                                              ✓
 - `✓` marks a finished phase; operation results use `✔` when commands ran, `─` when nothing ran,
   `✘` for failure, and `!` for an ignored failure.
 - Repeated operation names are numbered automatically, and long names are shortened to keep outcome
-  and indicator columns aligned. Streamed stdout uses `│`; stderr uses `!`.
+  and indicator columns aligned. Nested host output is dimmed to distinguish it from rustinfra's
+  status rows; streamed stdout uses `│` and stderr uses `!`.
 - Default reporting goes to **stderr**. Redirect with `2>deploy.log` or capture both streams with
   `>deploy.log 2>&1`.
 - Redirected output and `TERM=dumb` use plain text.

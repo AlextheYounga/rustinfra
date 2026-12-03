@@ -3,7 +3,7 @@ use std::io::{self, IsTerminal, Write};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use console::{Term, measure_text_width};
+use console::{Term, measure_text_width, style};
 use indexmap::IndexMap;
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 
@@ -333,7 +333,7 @@ impl DeployReporter for ComposeReporter {
             OutputStream::Stdout => "│",
             OutputStream::Stderr => "!",
         };
-        self.print_line(&format!("    {:<15} {marker} {}", output.host, output.line.line));
+        self.print_line(&style(format!("    {:<15} {marker} {}", output.host, output.line.line)).dim().to_string());
     }
 
     fn operation_result(&self, result: &HostOperationReport) {
