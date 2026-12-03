@@ -114,8 +114,9 @@ handlers deliver complete lines while retaining captured output for execution re
 status rows are padded to a shared right-side indicator column. Planning reports whether commands
 will run without presenting that prediction as a completed change. Repeated names are numbered and
 long labels are shortened to keep outcomes aligned. Applying uses one live row per active operation,
-nests host output and failures beneath it, and replaces the row with aggregate outcomes when the
-operation finishes.
+nests a rolling tail of ten host-output and failure lines beneath it, and replaces the row with
+aggregate outcomes when the operation finishes. Concurrent operations own independent output tails,
+so asynchronously arriving lines remain attached to the operation that produced them.
 Width is captured at construction; long result text is retained and can wrap. Non-terminal stderr
 or `TERM=dumb` uses the detailed plain-text reporter.
 

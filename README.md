@@ -108,9 +108,8 @@ Plan    1 operation · 1 to run · 0 unchanged                     ✓
   server.shell                                           will run
 
 Apply
-  server.shell                     0/1 host · @local running      ⠹
-    @local          │ hello from rustinfra
   server.shell                                      1/1 · ran    ✔
+    @local          │ hello from rustinfra
 Apply       1 ran                                                ✔
 Disconnect 1/1 host                                              ✓
 ```
@@ -118,8 +117,9 @@ Disconnect 1/1 host                                              ✓
 - `✓` marks a finished phase; operation results use `✔` when commands ran, `─` when nothing ran,
   `✘` for failure, and `!` for an ignored failure.
 - Repeated operation names are numbered automatically, and long names are shortened to keep outcome
-  and indicator columns aligned. Nested host output is dimmed to distinguish it from rustinfra's
-  status rows; streamed stdout uses `│` and stderr uses `!`.
+  and indicator columns aligned. Each active operation keeps its latest ten host-output lines grouped
+  beneath its own row and counts earlier hidden lines. Nested output is dimmed to distinguish it from
+  rustinfra's status rows; streamed stdout uses `│` and stderr uses `!`.
 - Default reporting goes to **stderr**. Redirect with `2>deploy.log` or capture both streams with
   `>deploy.log 2>&1`.
 - Redirected output and `TERM=dumb` use plain text.
