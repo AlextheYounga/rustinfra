@@ -26,6 +26,7 @@ pub(crate) fn remote_temporary_filename(directory: &str, key: &[u8]) -> String {
 
 mod command;
 mod config;
+mod file_mode;
 mod inventory;
 mod inventory_expansion;
 mod state;
@@ -36,6 +37,7 @@ pub use command::{
     ReconnectCommand, RsyncCommand, StringCommand,
 };
 pub use config::{Config, ConfigState, DEFAULT_TEMP_DIRECTORY};
+pub use file_mode::FileMode;
 pub use inventory::{
     ConnectorKind, Data, GroupSpec, Host, HostSpec, Inventory, InventoryError, InventorySpec, SSH_HOSTNAME_DATA_KEY,
 };

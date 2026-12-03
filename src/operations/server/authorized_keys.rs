@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::Error;
 
-use crate::api::{Command, CommandBit, ContentUploadCommand, StringCommand};
+use crate::api::{Command, CommandBit, ContentUploadCommand, FileMode, StringCommand};
 use crate::connectors::Connector;
 use crate::facts::server::{AuthorizedKeys, AuthorizedKeysInput, Home, HomeInput};
 use crate::facts::{FactExecutor, FactOptions};
@@ -70,7 +70,7 @@ impl StatefulOperation for UserAuthorizedKeys {
             let mut directory_input = DirectoryInput::new(&directory);
             directory_input.user = Some(input.user.clone());
             directory_input.group = Some(group.to_owned());
-            directory_input.mode = Some(700);
+            directory_input.mode = Some(FileMode::OWNER_READ_WRITE_EXECUTE);
             let mut commands = Directory.commands(&directory_input, connector, options).await?;
 
             let current =
@@ -89,7 +89,7 @@ impl StatefulOperation for UserAuthorizedKeys {
             let mut file_input = FileInput::new(&path);
             file_input.user = Some(input.user.clone());
             file_input.group = Some(group.to_owned());
-            file_input.mode = Some(600);
+            file_input.mode = Some(FileMode::OWNER_READ_WRITE);
             commands.extend(File.commands(&file_input, connector, options).await?);
             if !input.delete_keys {
                 for key in public_keys.iter().filter(|key| !current.contains(key)) {

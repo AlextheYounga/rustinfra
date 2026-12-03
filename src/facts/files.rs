@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use crate::api::{CommandBit, StringCommand, USER_HOME_PATH_PREFIX};
+use crate::api::{CommandBit, FileMode, StringCommand, USER_HOME_PATH_PREFIX};
 
 use super::Fact;
 
@@ -35,7 +35,7 @@ impl From<String> for PathInput {
 pub struct FileInfo {
     pub user: String,
     pub group: String,
-    pub mode: u16,
+    pub mode: FileMode,
     pub accessed_at: Option<i64>,
     pub modified_at: Option<i64>,
     pub changed_at: Option<i64>,
@@ -155,7 +155,7 @@ fn parse_stat_line(line: &str) -> Option<(PathType, FileInfo)> {
     ))
 }
 
-fn parse_mode(mode: &str) -> Option<u16> {
+fn parse_mode(mode: &str) -> Option<FileMode> {
     let characters = mode.chars().take(9).collect::<Vec<_>>();
     if characters.len() != 9 {
         return None;
@@ -169,16 +169,16 @@ fn parse_mode(mode: &str) -> Option<u16> {
             (_, '-') | (2, 'S' | 'T') => 0,
             _ => return None,
         };
-        value += bit * 10_u16.pow(u32::try_from(2 - index / 3).ok()?);
+        value |= bit << (6 - (index / 3) * 3);
         if index == 2 && matches!(character, 's' | 'S') {
-            value += 4000;
+            value |= 0o4000;
         } else if index == 5 && matches!(character, 's' | 'S') {
-            value += 2000;
+            value |= 0o2000;
         } else if index == 8 && matches!(character, 't' | 'T') {
-            value += 1000;
+            value |= 0o1000;
         }
     }
-    Some(value)
+    FileMode::from_bits(value)
 }
 
 fn unquote_stat_name(value: &str) -> String {
@@ -313,6 +313,7 @@ mod tests {
     use std::slice;
 
     use super::{Fact, File, FileContents, PathInfo, PathInput, SameFile, SameFileInput, Sha256File};
+    use crate::api::FileMode;
 
     #[test]
     fn file_matches_reference_command_and_parses_stat_with_spaced_group() {
@@ -327,7 +328,7 @@ mod tests {
             panic!("expected file information");
         };
         assert_eq!(info.group, "domain users");
-        assert_eq!(info.mode, 770);
+        assert_eq!(info.mode, FileMode::from_bits(0o770).unwrap());
         assert_eq!(info.size, 8);
     }
 

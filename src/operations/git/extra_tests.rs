@@ -1,10 +1,11 @@
 use super::*;
+use crate::api::FileMode;
 
 fn directory() -> PathInfo {
     PathInfo::Present(FileInfo {
         user: "root".to_owned(),
         group: "root".to_owned(),
-        mode: 755,
+        mode: FileMode::DEFAULT_DIRECTORY,
         accessed_at: None,
         modified_at: None,
         changed_at: None,

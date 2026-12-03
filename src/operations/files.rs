@@ -3,7 +3,7 @@ use std::marker::Sync as MarkerSync;
 
 use thiserror::Error;
 
-use crate::api::{Command, CommandBit, StringCommand};
+use crate::api::{Command, CommandBit, FileMode, StringCommand};
 use crate::connectors::Connector;
 use crate::facts::files::{Directory as DirectoryFact, File as FileFact, PathInfo, PathInput};
 use crate::facts::{FactExecutor, FactOptions};
@@ -42,7 +42,7 @@ pub struct FileInput {
     pub present: bool,
     pub user: Option<String>,
     pub group: Option<String>,
-    pub mode: Option<u16>,
+    pub mode: Option<FileMode>,
     pub touch: bool,
     pub create_remote_dir: bool,
 }
@@ -115,8 +115,8 @@ fn file_commands(input: &FileInput, info: PathInfo) -> Result<Vec<Command>, File
             if input.touch {
                 commands.push(shell([raw("touch"), quoted(&input.path)]));
             }
-            if input.mode.is_some_and(|mode| mode != current.mode) {
-                commands.push(chmod(&input.path, input.mode, false));
+            if let Some(mode) = input.mode.filter(|mode| *mode != current.mode) {
+                commands.push(chmod(&input.path, mode, false));
             }
             if input.user.as_deref().is_some_and(|user| user != current.user)
                 || input.group.as_deref().is_some_and(|group| group != current.group)
@@ -137,7 +137,7 @@ pub struct DirectoryInput {
     pub present: bool,
     pub user: Option<String>,
     pub group: Option<String>,
-    pub mode: Option<u16>,
+    pub mode: Option<FileMode>,
     pub recursive: bool,
 }
 
@@ -194,8 +194,8 @@ fn directory_commands(input: &DirectoryInput, info: PathInfo) -> Result<Vec<Comm
             add_metadata_commands(&mut commands, &input.path, RequestedMetadata::from_directory(input));
         }
         PathInfo::Present(current) => {
-            if input.mode.is_some_and(|mode| mode != current.mode) {
-                commands.push(chmod(&input.path, input.mode, input.recursive));
+            if let Some(mode) = input.mode.filter(|mode| *mode != current.mode) {
+                commands.push(chmod(&input.path, mode, input.recursive));
             }
             if input.user.as_deref().is_some_and(|user| user != current.user)
                 || input.group.as_deref().is_some_and(|group| group != current.group)
@@ -214,7 +214,7 @@ fn directory_commands(input: &DirectoryInput, info: PathInfo) -> Result<Vec<Comm
 
 #[derive(Clone, Copy)]
 struct RequestedMetadata<'a> {
-    mode: Option<u16>,
+    mode: Option<FileMode>,
     user: Option<&'a str>,
     group: Option<&'a str>,
     recursive: bool,
@@ -236,8 +236,8 @@ impl<'a> RequestedMetadata<'a> {
 }
 
 fn add_metadata_commands(commands: &mut Vec<Command>, path: &str, metadata: RequestedMetadata<'_>) {
-    if metadata.mode.is_some() {
-        commands.push(chmod(path, metadata.mode, metadata.recursive));
+    if let Some(mode) = metadata.mode {
+        commands.push(chmod(path, mode, metadata.recursive));
     }
     if metadata.user.is_some() || metadata.group.is_some() {
         if let Some(command) = chown(path, metadata.user, metadata.group, metadata.recursive) {
@@ -246,14 +246,12 @@ fn add_metadata_commands(commands: &mut Vec<Command>, path: &str, metadata: Requ
     }
 }
 
-fn chmod(path: &str, mode: Option<u16>, recursive: bool) -> Command {
+fn chmod(path: &str, mode: FileMode, recursive: bool) -> Command {
     let mut bits = vec![raw("chmod")];
     if recursive {
         bits.push(raw("-R"));
     }
-    if let Some(mode) = mode {
-        bits.push(raw(mode.to_string()));
-    }
+    bits.push(raw(mode.to_string()));
     bits.push(quoted(path));
     shell(bits)
 }
@@ -311,13 +309,13 @@ pub enum FilesOperationError {
 #[cfg(test)]
 mod tests {
     use super::{DirectoryInput, File, FileInput, directory_commands, file_commands};
-    use crate::api::Command;
+    use crate::api::{Command, FileMode};
     use crate::connectors::{LocalConnector, RunOptions};
     use crate::facts::FactOptions;
     use crate::facts::files::{FileInfo, PathInfo};
     use crate::operations::{CommandExecutor, StatefulOperation};
 
-    fn current(mode: u16) -> PathInfo {
+    fn current(mode: FileMode) -> PathInfo {
         PathInfo::Present(FileInfo {
             user: "root".to_owned(),
             group: "root".to_owned(),
@@ -343,7 +341,7 @@ mod tests {
     #[test]
     fn missing_file_creates_parent_and_applies_requested_metadata() {
         let mut input = FileInput::new("/tmp/my dir/file");
-        input.mode = Some(600);
+        input.mode = FileMode::from_bits(0o600);
         input.user = Some("app user".to_owned());
 
         assert_eq!(
@@ -360,11 +358,14 @@ mod tests {
     #[test]
     fn matching_directory_is_a_noop_and_recursive_metadata_is_updated_when_different() {
         let mut input = DirectoryInput::new("/srv/app");
-        assert!(directory_commands(&input, current(755)).unwrap().is_empty());
+        assert!(directory_commands(&input, current(FileMode::DEFAULT_DIRECTORY)).unwrap().is_empty());
 
-        input.mode = Some(750);
+        input.mode = FileMode::from_bits(0o750);
         input.recursive = true;
-        assert_eq!(descriptions(&directory_commands(&input, current(755)).unwrap()), ["chmod -R 750 /srv/app"]);
+        assert_eq!(
+            descriptions(&directory_commands(&input, current(FileMode::DEFAULT_DIRECTORY)).unwrap()),
+            ["chmod -R 750 /srv/app"]
+        );
     }
 
     #[tokio::test]

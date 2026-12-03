@@ -278,14 +278,14 @@ pub enum GitOperationError {
 #[cfg(test)]
 mod tests {
     use super::{RepoInput, RepoState, repo_commands};
-    use crate::api::Command;
+    use crate::api::{Command, FileMode};
     use crate::facts::files::{FileInfo, PathInfo};
 
     fn directory() -> PathInfo {
         PathInfo::Present(FileInfo {
             user: "root".to_owned(),
             group: "root".to_owned(),
-            mode: 755,
+            mode: FileMode::DEFAULT_DIRECTORY,
             accessed_at: None,
             modified_at: None,
             changed_at: None,

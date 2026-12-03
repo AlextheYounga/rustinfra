@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::path::Path;
 
-use crate::api::{Command, CommandBit, StringCommand};
+use crate::api::{Command, CommandBit, FileMode, StringCommand};
 use crate::connectors::Connector;
 use crate::facts::FactOptions;
 
@@ -15,12 +15,12 @@ pub use key::{Key, KeyInput};
 pub struct DearmorInput {
     pub source: String,
     pub destination: String,
-    pub mode: u16,
+    pub mode: FileMode,
 }
 
 impl DearmorInput {
     pub fn new(source: impl Into<String>, destination: impl Into<String>) -> Self {
-        Self { source: source.into(), destination: destination.into(), mode: 644 }
+        Self { source: source.into(), destination: destination.into(), mode: FileMode::DEFAULT_FILE }
     }
 }
 
@@ -42,7 +42,8 @@ impl StatefulOperation for Dearmor {
         options: &'a FactOptions,
     ) -> StatefulOperationFuture<'a> {
         Box::pin(async move {
-            let mut commands = ensure_directory(parent(&input.destination), 755, connector, options).await?;
+            let mut commands =
+                ensure_directory(parent(&input.destination), FileMode::DEFAULT_DIRECTORY, connector, options).await?;
             commands.push(shell([
                 raw("gpg"),
                 raw("--batch"),
@@ -59,7 +60,7 @@ impl StatefulOperation for Dearmor {
 
 pub(super) async fn ensure_directory(
     path: &str,
-    mode: u16,
+    mode: FileMode,
     connector: &dyn Connector,
     options: &FactOptions,
 ) -> Result<Vec<Command>, Box<dyn Error + Send + Sync>> {
@@ -70,7 +71,7 @@ pub(super) async fn ensure_directory(
 
 pub(super) async fn ensure_file(
     path: &str,
-    mode: u16,
+    mode: FileMode,
     connector: &dyn Connector,
     options: &FactOptions,
 ) -> Result<Vec<Command>, Box<dyn Error + Send + Sync>> {

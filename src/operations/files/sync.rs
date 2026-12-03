@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use glob::Pattern;
 
-use crate::api::Command;
+use crate::api::{Command, FileMode};
 use crate::connectors::Connector;
 use crate::facts::files::{FindFiles, FindInput, FindLinks, FindLinksInput};
 use crate::facts::{FactExecutor, FactOptions};
@@ -20,8 +20,8 @@ pub struct SyncInput {
     pub destination: String,
     pub user: Option<String>,
     pub group: Option<String>,
-    pub mode: Option<u16>,
-    pub directory_mode: Option<u16>,
+    pub mode: Option<FileMode>,
+    pub directory_mode: Option<FileMode>,
     pub delete: bool,
     pub exclude: Vec<String>,
     pub exclude_directories: Vec<String>,
@@ -106,7 +106,7 @@ enum EntryKind {
 struct Entry {
     local: PathBuf,
     relative: PathBuf,
-    mode: Option<u16>,
+    mode: Option<FileMode>,
     kind: EntryKind,
 }
 
@@ -225,12 +225,15 @@ fn remote_path(destination: &str, relative: &Path) -> String {
 }
 
 #[cfg(unix)]
-fn path_mode(path: &Path) -> Option<u16> {
+fn path_mode(path: &Path) -> Option<FileMode> {
     use std::os::unix::fs::PermissionsExt;
-    fs::symlink_metadata(path).ok().and_then(|metadata| u16::try_from(metadata.permissions().mode() & 0o7777).ok())
+    fs::symlink_metadata(path)
+        .ok()
+        .and_then(|metadata| u16::try_from(metadata.permissions().mode() & 0o7777).ok())
+        .and_then(FileMode::from_bits)
 }
 #[cfg(not(unix))]
-fn path_mode(_: &Path) -> Option<u16> {
+fn path_mode(_: &Path) -> Option<FileMode> {
     None
 }
 

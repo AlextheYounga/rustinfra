@@ -122,14 +122,14 @@ fn remove(path: &str) -> Command {
 #[cfg(test)]
 mod tests {
     use super::{LinkInput, link_commands};
-    use crate::api::Command;
+    use crate::api::{Command, FileMode};
     use crate::facts::files::{FileInfo, PathInfo};
 
     fn link(target: &str) -> PathInfo {
         PathInfo::Present(FileInfo {
             user: "root".to_owned(),
             group: "root".to_owned(),
-            mode: 777,
+            mode: FileMode::from_bits(0o777).unwrap(),
             accessed_at: None,
             modified_at: None,
             changed_at: None,

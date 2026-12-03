@@ -2,7 +2,7 @@ use std::error::Error;
 
 use thiserror::Error;
 
-use crate::api::{Command, CommandBit, StringCommand, remote_temporary_filename};
+use crate::api::{Command, CommandBit, FileMode, StringCommand, remote_temporary_filename};
 use crate::connectors::Connector;
 use crate::facts::files::{File, FindInFile, FindInFileInput, PathInfo, PathInput};
 use crate::facts::server::{Home, HomeInput};
@@ -54,7 +54,7 @@ async fn keyscan_commands(
     let home = facts.get(&Home, &HomeInput::default()).await?.ok_or(SshOperationError::MissingHome)?;
     let ssh_directory = format!("{home}/.ssh");
     let mut directory = DirectoryInput::new(&ssh_directory);
-    directory.mode = Some(700);
+    directory.mode = Some(FileMode::OWNER_READ_WRITE_EXECUTE);
     let mut commands = Directory.commands(&directory, connector, options).await?;
     let known_hosts = format!("{ssh_directory}/known_hosts");
     let lines = facts

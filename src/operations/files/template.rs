@@ -4,7 +4,7 @@ use minijinja::{Environment, UndefinedBehavior, Value as TemplateValue};
 use serde_json::{Map, Value};
 use tokio::fs;
 
-use crate::api::{Command, ContentUploadCommand, sha1_hex};
+use crate::api::{Command, ContentUploadCommand, FileMode, sha1_hex};
 use crate::connectors::Connector;
 use crate::facts::files::{File as FileFact, FileInfo, PathInfo, PathInput, Sha1File};
 use crate::facts::{FactExecutor, FactOptions};
@@ -19,7 +19,7 @@ pub struct TemplateInput {
     pub data: Map<String, Value>,
     pub user: Option<String>,
     pub group: Option<String>,
-    pub mode: Option<u16>,
+    pub mode: Option<FileMode>,
     pub create_remote_dir: bool,
 }
 

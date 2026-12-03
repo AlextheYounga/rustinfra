@@ -4,7 +4,7 @@ use std::error::Error;
 use indexmap::IndexMap;
 use thiserror::Error;
 
-use crate::api::{Command, StringCommand, remote_temporary_filename};
+use crate::api::{Command, FileMode, StringCommand, remote_temporary_filename};
 use crate::connectors::Connector;
 use crate::facts::files::{File as FileFact, PathInfo, PathInput};
 use crate::facts::gpg::{GpgKeyInfo, GpgKeyringInfo, GpgKeyrings};
@@ -20,7 +20,7 @@ pub struct KeyInput {
     pub keyserver: Option<String>,
     pub key_ids: Vec<String>,
     pub dearmor: bool,
-    pub mode: u16,
+    pub mode: FileMode,
     pub present: bool,
     pub working_directories: Vec<String>,
 }
@@ -33,7 +33,7 @@ impl Default for KeyInput {
             keyserver: None,
             key_ids: Vec::new(),
             dearmor: true,
-            mode: 644,
+            mode: FileMode::DEFAULT_FILE,
             present: true,
             working_directories: Vec::new(),
         }
@@ -103,7 +103,7 @@ async fn install_commands(
         return ensure_file(destination, input.mode, connector, options).await;
     }
 
-    let mut commands = ensure_directory(parent(destination), 755, connector, options).await?;
+    let mut commands = ensure_directory(parent(destination), FileMode::DEFAULT_DIRECTORY, connector, options).await?;
     if let Some(source) = &input.source {
         commands.extend(source_commands(input, source, destination, options));
     }
@@ -154,7 +154,7 @@ async fn keyserver_commands(
     let joined = input.key_ids.join(" ");
     let temporary =
         remote_temporary_filename(&options.run.remote_temp_directory, format!("gpg-keyserver-{joined}").as_bytes());
-    let mut commands = ensure_directory(&temporary, 700, connector, options).await?;
+    let mut commands = ensure_directory(&temporary, FileMode::OWNER_READ_WRITE_EXECUTE, connector, options).await?;
     let key_ids =
         input.key_ids.iter().map(|key| StringCommand::new([quoted(key)]).raw_value()).collect::<Vec<_>>().join(" ");
     commands.extend([

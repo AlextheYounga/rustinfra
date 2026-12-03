@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use tokio::fs as async_fs;
 
-use crate::api::{Command, FileUploadCommand, sha1_hex};
+use crate::api::{Command, FileMode, FileUploadCommand, sha1_hex};
 use crate::connectors::Connector;
 use crate::facts::files::{File as FileFact, FileInfo, PathInfo, PathInput, Sha1File};
 use crate::facts::{FactExecutor, FactOptions};
@@ -16,7 +16,7 @@ pub struct PutInput {
     pub destination: String,
     pub user: Option<String>,
     pub group: Option<String>,
-    pub mode: Option<u16>,
+    pub mode: Option<FileMode>,
     pub create_remote_dir: bool,
 }
 
@@ -118,7 +118,7 @@ mod tests {
     use std::fs;
 
     use super::{Put, PutInput, put_commands};
-    use crate::api::{Command, sha1_hex};
+    use crate::api::{Command, FileMode, sha1_hex};
     use crate::connectors::{LocalConnector, RunOptions};
     use crate::facts::FactOptions;
     use crate::operations::{CommandExecutor, StatefulOperation};
@@ -132,7 +132,7 @@ mod tests {
         let mut input = PutInput::new(&source, "/srv/app/config file");
 
         assert!(put_commands(&input, Some(&hash), &hash, None).is_empty());
-        input.mode = Some(640);
+        input.mode = FileMode::from_bits(0o640);
         let commands = put_commands(&input, None, &hash, None);
         assert!(matches!(&commands[0], Command::Shell(command) if command.raw_value() == "mkdir -p /srv/app"));
         assert!(

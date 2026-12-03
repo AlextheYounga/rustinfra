@@ -3,7 +3,7 @@ use std::error::Error;
 
 use chrono::{Duration, Utc};
 
-use crate::api::{Command, CommandBit, StringCommand, remote_temporary_filename};
+use crate::api::{Command, CommandBit, FileMode, StringCommand, remote_temporary_filename};
 use crate::connectors::Connector;
 use crate::facts::files::{File, Md5File, PathInfo, PathInput, Sha1File, Sha256File, Sha384File};
 use crate::facts::server::{Date, Which, command_available};
@@ -18,7 +18,7 @@ pub struct DownloadInput {
     pub destination: String,
     pub user: Option<String>,
     pub group: Option<String>,
-    pub mode: Option<u16>,
+    pub mode: Option<FileMode>,
     pub cache_time_seconds: Option<i64>,
     pub force: bool,
     pub sha384: Option<String>,
@@ -143,8 +143,8 @@ fn metadata_commands(input: &DownloadInput, info: &PathInfo) -> Vec<Command> {
             commands.push(command);
         }
     }
-    if input.mode.is_some_and(|value| value != info.mode) {
-        commands.push(chmod(&input.destination, input.mode, false));
+    if let Some(mode) = input.mode.filter(|mode| *mode != info.mode) {
+        commands.push(chmod(&input.destination, mode, false));
     }
     commands
 }
@@ -165,8 +165,8 @@ fn download_commands(input: &DownloadInput, temp_directory: &str, has_curl: bool
     if let Some(command) = chown(&input.destination, input.user.as_deref(), input.group.as_deref(), false) {
         commands.push(command);
     }
-    if input.mode.is_some() {
-        commands.push(chmod(&input.destination, input.mode, false));
+    if let Some(mode) = input.mode {
+        commands.push(chmod(&input.destination, mode, false));
     }
     for (expected, programs, message) in [
         (input.sha1.as_deref(), "sha1sum {0} 2> /dev/null || shasum {0} || sha1 {0}", "SHA1 did not match!"),

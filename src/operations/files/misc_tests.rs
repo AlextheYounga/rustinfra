@@ -1,4 +1,5 @@
 use super::*;
+use crate::api::FileMode;
 use crate::facts::files::FileInfo;
 
 fn text(commands: &[Command]) -> Vec<String> {
@@ -61,7 +62,7 @@ fn fake_info() -> FileInfo {
     FileInfo {
         user: "root".to_owned(),
         group: "root".to_owned(),
-        mode: 600,
+        mode: FileMode::OWNER_READ_WRITE,
         accessed_at: None,
         modified_at: None,
         changed_at: None,
