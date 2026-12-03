@@ -104,19 +104,21 @@ right-side column:
 Deploy 1 host
 
 Connect 1/1 host                                                 ✓
-Plan    1 operation · 1 change · 0 unchanged                     ✓
-  server.shell         1 change · 0 unchanged
+Plan    1 operation · 1 to run · 0 unchanged                     ✓
+  server.shell                                           will run
 
 Apply
-  server.shell         0/1 host · @local running                 ⠹
-    @local       | hello from rustinfra
-  server.shell         1 changed                                 ✔
-Apply       1 changed                                            ✔
+  server.shell                     0/1 host · @local running      ⠹
+    @local          │ hello from rustinfra
+  server.shell                                      1/1 · ran    ✔
+Apply       1 ran                                                ✔
 Disconnect 1/1 host                                              ✓
 ```
 
-- `✓` marks a finished phase; operation results use `✔` for changes, `─` when nothing changed,
+- `✓` marks a finished phase; operation results use `✔` when commands ran, `─` when nothing ran,
   `✘` for failure, and `!` for an ignored failure.
+- Repeated operation names are numbered automatically, and long names are shortened to keep outcome
+  and indicator columns aligned. Streamed stdout uses `│`; stderr uses `!`.
 - Default reporting goes to **stderr**. Redirect with `2>deploy.log` or capture both streams with
   `>deploy.log 2>&1`.
 - Redirected output and `TERM=dumb` use plain text.

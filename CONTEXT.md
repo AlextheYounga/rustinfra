@@ -111,9 +111,11 @@ handlers deliver complete lines while retaining captured output for execution re
 
 `DeployRuntime` defaults to `ComposeReporter::auto()` on stderr. Interactive terminals use
 `indicatif` animation and `console` display-width measurement: text stays left-aligned and short
-status rows are padded to a shared right-side indicator column. Planning reports predicted counts
-without success markers. Applying uses one live row per active operation, nests host output and
-failures beneath it, and replaces the row with aggregate outcomes when the operation finishes.
+status rows are padded to a shared right-side indicator column. Planning reports whether commands
+will run without presenting that prediction as a completed change. Repeated names are numbered and
+long labels are shortened to keep outcomes aligned. Applying uses one live row per active operation,
+nests host output and failures beneath it, and replaces the row with aggregate outcomes when the
+operation finishes.
 Width is captured at construction; long result text is retained and can wrap. Non-terminal stderr
 or `TERM=dumb` uses the detailed plain-text reporter.
 

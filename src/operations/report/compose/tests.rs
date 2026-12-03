@@ -90,8 +90,47 @@ fn animated_reporter_rolls_host_results_into_operation_rows() {
     assert_eq!(measure_text_width(operation), 80);
     assert_eq!(measure_text_width(apply), 80);
     assert!(output.contains("Deploy 2 hosts"));
-    assert!(output.contains("files.file           1 change · 1 unchanged"));
-    assert!(output.contains("web-01       | created"));
+    assert!(output.contains("files.file"));
+    assert!(output.contains("1 to run · 1 unchanged"));
+    assert!(output.contains("web-01          │ created"));
     assert!(!output.contains("OPERATION"));
     assert!(!output.contains("web-01       files.file"));
+}
+
+#[test]
+fn plan_numbers_duplicate_names_and_keeps_outcomes_aligned_in_narrow_terminals() {
+    let terminal = InMemoryTerm::new(20, 60);
+    let writer = SharedWriter::default();
+    let reporter = ComposeReporter::animated_with_writer_at_width(
+        ProgressDrawTarget::term_like(Box::new(terminal)),
+        writer.clone(),
+        60,
+    );
+    let name = "Apply a particularly long UFW firewall configuration";
+    let preview = DeployPreview {
+        operations: vec![
+            OperationPreview {
+                id: OperationId::new("ufw-1"),
+                name: name.to_owned(),
+                change_hosts: vec!["web-01".to_owned()],
+                no_change_hosts: Vec::new(),
+            },
+            OperationPreview {
+                id: OperationId::new("ufw-2"),
+                name: name.to_owned(),
+                change_hosts: Vec::new(),
+                no_change_hosts: vec!["web-01".to_owned()],
+            },
+        ],
+    };
+
+    reporter.proposed_changes(&preview);
+
+    let output = writer.text();
+    let first = output.lines().find(|line| line.contains("(1/2)")).unwrap();
+    let second = output.lines().find(|line| line.contains("(2/2)")).unwrap();
+    assert!(first.contains('…'));
+    assert!(first.ends_with("will run"));
+    assert!(second.ends_with("unchanged"));
+    assert_eq!(measure_text_width(first), measure_text_width(second));
 }

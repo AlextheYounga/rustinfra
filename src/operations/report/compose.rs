@@ -13,8 +13,10 @@ use super::{
 };
 use crate::connectors::OutputStream;
 
+mod layout;
 mod state;
 
+use layout::{operation_prefix, operation_row, plan_outcome, plural, plural_u64};
 use state::{ComposeState, OperationProgress, OutcomeCounts};
 
 /// Operation-oriented animated output for interactive terminals.
@@ -105,21 +107,29 @@ impl ComposeReporter {
                 return;
             }
             operation.rendered = true;
-            (operation.progress.take(), operation.name.clone(), operation.outcome)
+            (operation.progress.take(), operation.name.clone(), operation.outcome, operation.total)
         };
         if let Some(progress) = finished.0 {
             self.finish_progress(&progress);
         }
-        self.print_status(&format!("  {:<20} {}", finished.1, finished.2.summary()), finished.2.symbol());
+        let outcome = finished.2.operation_summary(finished.3);
+        self.print_status(&operation_row(self.indicator_column, &finished.1, &outcome), finished.2.symbol());
     }
 }
 
 fn phase_progress(total: usize) -> ProgressBar {
-    ProgressBar::new(total as u64).with_style(spinner_style("{prefix:.bold} {pos}/{len} {wide_msg} {spinner:.cyan}"))
+    ProgressBar::with_draw_target(Some(total as u64), ProgressDrawTarget::hidden())
+        .with_style(spinner_style("{prefix:.bold} {pos}/{len} {wide_msg} {spinner:.cyan}"))
+}
+
+fn plan_progress() -> ProgressBar {
+    ProgressBar::with_draw_target(None, ProgressDrawTarget::hidden())
+        .with_style(spinner_style("{prefix:.bold} {wide_msg} {spinner:.cyan}"))
 }
 
 fn operation_progress() -> ProgressBar {
-    ProgressBar::new_spinner().with_style(spinner_style("{prefix:.bold} {wide_msg} {spinner:.cyan}"))
+    ProgressBar::with_draw_target(None, ProgressDrawTarget::hidden())
+        .with_style(spinner_style("{prefix:.bold} {wide_msg:>} {spinner:.cyan}"))
 }
 
 fn spinner_style(template: &str) -> ProgressStyle {
@@ -148,8 +158,11 @@ impl DeployReporter for ComposeReporter {
             state.phase = Some(phase);
             return;
         }
-        let progress = phase_progress(total);
+        let progress = if phase == DeployPhase::Plan { plan_progress() } else { phase_progress(total) };
         progress.set_prefix(phase.label());
+        if phase == DeployPhase::Plan {
+            progress.set_message("inspecting host state");
+        }
         progress.enable_steady_tick(Duration::from_millis(80));
         let progress = self.progress.add(progress);
         let Ok(mut state) = self.state.lock() else {
@@ -162,6 +175,9 @@ impl DeployReporter for ComposeReporter {
 
     fn phase_progress(&self, phase: DeployPhase, completed: usize, message: &str) {
         if self.fallback.is_some() {
+            return;
+        }
+        if phase == DeployPhase::Plan {
             return;
         }
         let Ok(state) = self.state.lock() else {
@@ -237,25 +253,33 @@ impl DeployReporter for ComposeReporter {
         let operation_count = preview.operations.len();
         self.print_status(
             &format!(
-                "Plan    {operation_count} {} · {changes} {} · {unchanged} unchanged",
+                "Plan    {operation_count} {} · {changes} to run · {unchanged} unchanged",
                 plural(operation_count, "operation", "operations"),
-                plural(changes, "change", "changes")
             ),
             "✓",
         );
+        let mut name_counts = IndexMap::<&str, usize>::new();
+        for operation in &preview.operations {
+            *name_counts.entry(&operation.name).or_default() += 1;
+        }
+        let mut name_occurrences = IndexMap::<&str, usize>::new();
         let mut operations = IndexMap::new();
         for operation in &preview.operations {
             let changed = operation.change_hosts.len();
             let unchanged = operation.no_change_hosts.len();
-            self.print_line(&format!(
-                "  {:<20} {changed} {} · {unchanged} unchanged",
-                operation.name,
-                plural(changed, "change", "changes")
-            ));
+            let occurrence = name_occurrences.entry(&operation.name).or_default();
+            *occurrence += 1;
+            let duplicates = name_counts.get(operation.name.as_str()).copied().unwrap_or(1);
+            let display_name = if duplicates > 1 {
+                format!("{} ({occurrence}/{duplicates})", operation.name)
+            } else {
+                operation.name.clone()
+            };
+            self.print_line(&operation_row(self.indicator_column, &display_name, &plan_outcome(changed, unchanged)));
             operations.insert(
                 operation.id.clone(),
                 OperationProgress {
-                    name: operation.name.clone(),
+                    name: display_name,
                     total: changed + unchanged,
                     completed: 0,
                     active_hosts: Default::default(),
@@ -290,7 +314,7 @@ impl DeployReporter for ComposeReporter {
         );
         if operation.progress.is_none() {
             let progress = operation_progress();
-            progress.set_prefix(format!("  {:<20}", operation.name));
+            progress.set_prefix(operation_prefix(self.indicator_column, &operation.name));
             progress.set_message(message.clone());
             progress.enable_steady_tick(Duration::from_millis(80));
             operation.progress = Some(self.progress.add(progress));
@@ -306,10 +330,10 @@ impl DeployReporter for ComposeReporter {
             return;
         }
         let marker = match output.line.stream {
-            OutputStream::Stdout => "|",
+            OutputStream::Stdout => "│",
             OutputStream::Stderr => "!",
         };
-        self.print_line(&format!("    {:<12} {marker} {}", output.host, output.line.line));
+        self.print_line(&format!("    {:<15} {marker} {}", output.host, output.line.line));
     }
 
     fn operation_result(&self, result: &HostOperationReport) {
@@ -328,7 +352,7 @@ impl DeployReporter for ComposeReporter {
             operation.active_hosts.shift_remove(&result.host);
             operation.completed += 1;
             match result.status {
-                HostOperationStatus::Success => operation.outcome.changed += 1,
+                HostOperationStatus::Success => operation.outcome.ran += 1,
                 HostOperationStatus::NoChange => operation.outcome.unchanged += 1,
                 HostOperationStatus::Failed => operation.outcome.failed += 1,
                 HostOperationStatus::IgnoredFailure => operation.outcome.ignored += 1,
@@ -370,14 +394,6 @@ impl DeployReporter for ComposeReporter {
             fallback.deploy_finished(summary);
         }
     }
-}
-
-fn plural<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
-    if count == 1 { singular } else { plural }
-}
-
-fn plural_u64<'a>(count: u64, singular: &'a str, plural: &'a str) -> &'a str {
-    if count == 1 { singular } else { plural }
 }
 
 #[cfg(test)]

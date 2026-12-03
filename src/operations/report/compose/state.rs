@@ -5,7 +5,7 @@ use crate::operations::{DeployPhase, OperationId};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct OutcomeCounts {
-    pub(super) changed: usize,
+    pub(super) ran: usize,
     pub(super) unchanged: usize,
     pub(super) failed: usize,
     pub(super) ignored: usize,
@@ -16,7 +16,7 @@ impl OutcomeCounts {
     pub(super) fn summary(self) -> String {
         let mut parts = Vec::new();
         for (count, label) in [
-            (self.changed, "changed"),
+            (self.ran, "ran"),
             (self.unchanged, "unchanged"),
             (self.failed, "failed"),
             (self.ignored, "ignored"),
@@ -34,7 +34,7 @@ impl OutcomeCounts {
             "✘"
         } else if self.ignored > 0 {
             "!"
-        } else if self.changed > 0 {
+        } else if self.ran > 0 {
             "✔"
         } else {
             "─"
@@ -42,11 +42,33 @@ impl OutcomeCounts {
     }
 
     pub(super) fn add(&mut self, other: Self) {
-        self.changed += other.changed;
+        self.ran += other.ran;
         self.unchanged += other.unchanged;
         self.failed += other.failed;
         self.ignored += other.ignored;
         self.skipped += other.skipped;
+    }
+
+    pub(super) fn operation_summary(self, total: usize) -> String {
+        let accounted = self.ran + self.unchanged + self.failed + self.ignored + self.skipped;
+        let summary = if total == 1 {
+            if self.ran == 1 {
+                "ran".to_owned()
+            } else if self.unchanged == 1 {
+                "unchanged".to_owned()
+            } else if self.failed == 1 {
+                "failed".to_owned()
+            } else if self.ignored == 1 {
+                "ignored".to_owned()
+            } else if self.skipped == 1 {
+                "skipped".to_owned()
+            } else {
+                self.summary()
+            }
+        } else {
+            self.summary()
+        };
+        format!("{accounted}/{total} · {summary}")
     }
 }
 
